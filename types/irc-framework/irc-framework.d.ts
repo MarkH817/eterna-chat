@@ -1,6 +1,6 @@
 declare module 'irc-framework' {
-  import { EventEmitter } from 'eventemitter3';
   import { DuplexStream } from 'stream';
+  import { EventEmitter } from 'eventemitter3';
   import Connection from 'irc-framework/src/transports/websocket';
   import MiddlewareHandler from 'middleware-handler';
 
@@ -198,15 +198,15 @@ declare module 'irc-framework' {
     on(eventType: 'motd', cb: (event: unknown) => void): this;
     on(eventType: 'info', cb: (event: unknown) => void): this;
     on(eventType: 'help', cb: (event: unknown) => void): this;
-    on(eventType: 'batch start', cb: (event: unknown) => void): this;
+    on(eventType: 'batch start', cb: (event: BatchEvent) => void): this;
     on<BatchType extends string>(
       eventType: `batch start ${BatchType}`,
-      cb: (event: unknown) => void,
+      cb: (event: BatchEvent<BatchType>) => void,
     ): this;
-    on(eventType: 'batch end', cb: (event: unknown) => void): this;
+    on(eventType: 'batch end', cb: (event: BatchEvent) => void): this;
     on<BatchType extends string>(
       eventType: `batch end ${BatchType}`,
-      cb: (event: unknown) => void,
+      cb: (event: BatchEvent<BatchType>) => void,
     ): this;
     on(
       eventType: `cap ${'ls' | 'ack' | 'nak' | 'list' | 'new' | 'del'}`,
@@ -214,9 +214,9 @@ declare module 'irc-framework' {
     ): this;
 
     // SASL
-    on(eventType: 'loggedin', cb: (event: unknown) => void): this;
-    on(eventType: 'loggedout', cb: (event: unknown) => void): this;
-    on(eventType: 'sasl failed', cb: (event: unknown) => void): this;
+    on(eventType: 'loggedin', cb: (event: LoggedInEvent) => void): this;
+    on(eventType: 'loggedout', cb: (event: LoggedOutEvent) => void): this;
+    on(eventType: 'sasl failed', cb: (event: SASLFailedEvent) => void): this;
 
     // Undocumented
     on(eventType: 'mode', cb: (event: ModeEvent) => void): this;
@@ -284,6 +284,19 @@ declare module 'irc-framework' {
     [tagName: string]: string;
   }>;
 
+  export interface BatchEvent<BatchType extends string = string> {
+    id: string;
+    type: BatchType;
+    params: string[];
+    commands: Array<
+      Pick<MessageEvent, 'batch' | 'hostname' | 'ident' | 'nick' | 'tags'> & {
+        command: string;
+        params: string[];
+        prefix: string;
+      }
+    >;
+  }
+
   interface MessageEvent {
     from_server: boolean;
     nick: string;
@@ -298,6 +311,25 @@ declare module 'irc-framework' {
     batch?: string;
     reply(message: string): void;
   }
+
+  export interface LoggedInEvent extends Pick<
+    MessageEvent,
+    'hostname' | 'nick' | 'ident' | 'tags' | 'time'
+  > {
+    account: string;
+  }
+
+  export interface LoggedOutEvent extends Pick<
+    MessageEvent,
+    'hostname' | 'nick' | 'ident' | 'tags' | 'time'
+  > {
+    account: string;
+  }
+
+  export interface SASLFailedEvent extends Pick<MessageEvent, 'nick' | 'time' | 'tags'> {
+    reason: 'fail' | 'too_long' | 'nick_locked' | 'unsupported_mechanism' | 'capability_missing';
+  }
+
   export type MessageEventArgs =
     | (MessageEvent & { type: 'privmsg' })
     | (MessageEvent & { type: 'action' })
@@ -321,6 +353,7 @@ declare module 'irc-framework' {
   > {
     channel: string;
     gecos: string;
+    account: string | false;
   }
   export interface AwayEvent extends Pick<MessageEvent, 'nick' | 'message' | 'time' | 'tags'> {
     self: boolean;

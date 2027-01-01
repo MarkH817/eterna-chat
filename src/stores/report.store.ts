@@ -34,7 +34,7 @@ export const useReportStore = defineStore('report', () => {
     irc.client.say(OPERATOR_NOTIFICATION_CHANNEL, '---');
     irc.client.say(
       OPERATOR_NOTIFICATION_CHANNEL,
-      `[REPORT] Reporting ${targetUser.username} (${targetUser.uid}) by ${irc.currentUser.username} (${irc.currentUser.uid})`,
+      `[REPORT] Reporting ${targetUser.displayName} (${targetUser.uid}) by ${irc.currentUser.displayName} (${irc.currentUser.uid})`,
       { label: reportConfirmationId.value! },
     );
     if (targetMessage) {

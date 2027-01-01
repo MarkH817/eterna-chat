@@ -1,14 +1,12 @@
-import { AVAILABLE_CHANNELS, OPERATOR_NOTIFICATION_CHANNEL } from '#constants';
 import { defineStore } from 'pinia';
 import { watch } from 'vue';
+import { AVAILABLE_CHANNELS, OPERATOR_NOTIFICATION_CHANNEL } from '#constants';
 import { useChannelStore } from './channel.store';
 import { useIrcStore } from './irc.store';
-import { useUserListStore } from './user-list.store';
 
 export const useOperatorStore = defineStore('operator', () => {
   const channel = useChannelStore();
   const irc = useIrcStore();
-  const userList = useUserListStore();
 
   function signIn(username: string, password: string) {
     if (!irc.client || irc.isOperator) {
@@ -23,7 +21,7 @@ export const useOperatorStore = defineStore('operator', () => {
   function temporaryJoin(channelName: string, cb: () => void) {
     const isJoined = channel.channelNameList.includes(channelName.toLocaleLowerCase());
     if (!isJoined) {
-      irc.client?.raw(`SAJOIN ${channelName}`);
+      irc.client?.raw('SAJOIN', channelName);
     }
     cb();
     if (!isJoined) {
@@ -46,21 +44,14 @@ export const useOperatorStore = defineStore('operator', () => {
     }
   }
 
-  function kick(username: string, targetChannels: readonly string[], reason: string = '') {
+  function kick(nick: string, targetChannels: readonly string[], reason: string = '') {
     if (!irc.client || !irc.isOperator || targetChannels.length === 0) {
       return;
     }
-    const user = userList.getUserByUsername(username);
-    if (!user) {
-      return;
-    }
-
     for (const targetChannel of targetChannels) {
-      for (const nick of user.nicks) {
-        temporaryJoin(targetChannel, () => {
-          irc.client!.raw(`KICK ${targetChannel} ${nick}${reason ? ` :${reason}` : ''}`);
-        });
-      }
+      temporaryJoin(targetChannel, () => {
+        irc.client!.raw('KICK', targetChannel, nick, reason ? `:${reason}` : '');
+      });
     }
   }
 
@@ -104,28 +95,24 @@ export const useOperatorStore = defineStore('operator', () => {
     }
   }
 
-  function ban(username: string, targetChannels: readonly string[]) {
-    if (username === '*') {
-      channel.addSystemMessage(
-        `**Careful!** Passing (*) in the username parameter will ban everyone.`,
-      );
+  function ban(nick: string, targetChannels: readonly string[]) {
+    if (nick === '*') {
+      channel.addSystemMessage(`**Careful!** Passing (*) in the nick parameter will ban everyone.`);
       return;
     }
 
-    const user = userList.getUserByUsername(username);
-    // Ban by username mask
-    addBanMask(`${user?.username ?? username}^*!*@*`, targetChannels);
+    // Ban by nick mask
+    addBanMask(`${nick}!*@*`, targetChannels);
   }
 
-  function unban(username: string, targetChannels: readonly string[]) {
-    if (username === '*') {
-      channel.addSystemMessage(`Passing (*) in the username parameter will unban everyone.`);
+  function unban(nick: string, targetChannels: readonly string[]) {
+    if (nick === '*') {
+      channel.addSystemMessage(`Passing (*) in the nick parameter will unban everyone.`);
       return;
     }
 
-    const user = userList.getUserByUsername(username);
-    // Unban by username mask
-    removeBanMask(`${user?.username ?? username}^*!*@*`, targetChannels);
+    // Unban by nick mask
+    removeBanMask(`${nick}!*@*`, targetChannels);
   }
 
   function addMuteMask(mask: string, targetChannels: readonly string[]) {
@@ -158,28 +145,26 @@ export const useOperatorStore = defineStore('operator', () => {
     removeBanMask(`m:${mask}`, targetChannels);
   }
 
-  function mute(username: string, targetChannels: readonly string[]) {
-    if (username === '*') {
+  function mute(nick: string, targetChannels: readonly string[]) {
+    if (nick === '*') {
       channel.addSystemMessage(
-        `**Careful!** Passing (*) in the username parameter will mute everyone.`,
+        `**Careful!** Passing (*) in the nick parameter will mute everyone.`,
       );
       return;
     }
 
-    const user = userList.getUserByUsername(username);
-    // Mute by username mask
-    addMuteMask(`${user?.username ?? username}^*!*@*`, targetChannels);
+    // Mute by nick
+    addMuteMask(`${nick}!*@*`, targetChannels);
   }
 
-  function unmute(username: string, targetChannels: readonly string[]) {
-    if (username === '*') {
-      channel.addSystemMessage(`Passing (*) in the username parameter will unmute everyone.`);
+  function unmute(nick: string, targetChannels: readonly string[]) {
+    if (nick === '*') {
+      channel.addSystemMessage(`Passing (*) in the nick parameter will unmute everyone.`);
       return;
     }
 
-    const user = userList.getUserByUsername(username);
-    // Unmute by username mask
-    removeMuteMask(`${user?.username ?? username}^*!*@*`, targetChannels);
+    // Unmute by nick
+    removeMuteMask(`${nick}!*@*`, targetChannels);
   }
 
   function getBanList() {
@@ -226,7 +211,7 @@ export const useOperatorStore = defineStore('operator', () => {
         channel.addSystemMessage('You are now an operator.');
 
         // Allow operator to join the channel
-        irc.client?.raw(`SAJOIN ${OPERATOR_NOTIFICATION_CHANNEL}`);
+        irc.client?.raw('SAJOIN', OPERATOR_NOTIFICATION_CHANNEL);
         channel.joinChannel(OPERATOR_NOTIFICATION_CHANNEL, { force: true, skipNavigation: true });
       } else {
         channel.leaveChannel(OPERATOR_NOTIFICATION_CHANNEL);
@@ -248,7 +233,7 @@ export const useOperatorStore = defineStore('operator', () => {
 
       // Add channel operator permissions if a server-wide operator
       AVAILABLE_CHANNELS.forEach((channel) => {
-        irc.client?.raw(`SAMODE ${channel} +o ${irc.currentNick}`);
+        irc.client?.raw('SAMODE', channel, '+o', irc.currentUser.nick);
       });
     },
   );

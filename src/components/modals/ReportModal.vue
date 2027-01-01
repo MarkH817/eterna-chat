@@ -3,7 +3,7 @@
     <BForm @submit.prevent="onSubmit">
       <dl>
         <dt>User</dt>
-        <dd>{{ report.currentTarget?.targetUser.username ?? '' }}</dd>
+        <dd>{{ report.currentTarget?.targetUser.displayName ?? '' }}</dd>
 
         <template v-if="report.currentTarget?.targetMessage">
           <dt>Message</dt>
@@ -24,14 +24,14 @@
 </template>
 
 <script setup lang="ts">
-  import AppModal from '#components/ui/AppModal.vue';
-  import { useReportStore } from '#stores';
   import { BButton, BForm, BFormFloatingLabel, BFormTextarea } from 'bootstrap-vue-next';
   import { computed, ref, useId } from 'vue';
+  import AppModal from '#components/ui/AppModal.vue';
+  import { useReportStore } from '#stores';
 
   const report = useReportStore();
   const title = computed(() =>
-    report.currentTarget ? `Reporting ${report.currentTarget.targetUser.username}` : '',
+    report.currentTarget ? `Reporting ${report.currentTarget.targetUser.displayName}` : '',
   );
   const commentId = useId();
   const commentBuffer = ref('');

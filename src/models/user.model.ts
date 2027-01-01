@@ -11,13 +11,16 @@ export interface UserProfile {
 }
 
 export interface User {
-  /** Converted to lowercase */
-  username: string;
+  nick: string;
+  /** Account name is the `uid` */
+  account: string | null;
   displayName: string;
+  /**
+   * Lowercase of display-name (or `nick` if the former METADATA isn't set)
+   */
+  username: string;
   /** User ID */
   uid: string;
-  /** Tracks multiple opened clients for the same user */
-  nicks: Set<string>;
   status: UserStatus;
   awayReason: string;
   /** Hex color value */

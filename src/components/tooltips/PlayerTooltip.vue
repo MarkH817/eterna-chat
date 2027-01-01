@@ -36,28 +36,30 @@
   </BPopover>
 </template>
 <script setup lang="ts">
+  import { BButton, BButtonGroup, BPopover } from 'bootstrap-vue-next';
+  import { computed } from 'vue';
   import defaultAvatar from '#assets/default-avatar.svg';
   import StatusIndicator from '#components/ui/StatusIndicator.vue';
   import { ANONYMOUS_USER } from '#constants';
   import { useUserListStore } from '#stores';
-  import { BButton, BButtonGroup, BPopover } from 'bootstrap-vue-next';
-  import { computed } from 'vue';
 
-  const props = defineProps<{ username: string; target?: HTMLElement | null }>();
+  const props = defineProps<{ nick: string; target?: HTMLElement | null }>();
 
   const userList = useUserListStore();
-  const user = computed(() => userList.getUserByUsername(props.username) ?? ANONYMOUS_USER);
-  const isIgnored = computed(() => userList.ignoredUsernames.has(props.username));
+  const user = computed(() => userList.getUserByNick(props.nick) ?? ANONYMOUS_USER);
+  const isIgnored = computed(() => userList.isUsernameIgnored(user.value.username));
 
   function onShow() {
-    userList.loadProfile(props.username);
+    if (user.value.uid !== '0') {
+      userList.loadProfile(user.value.nick);
+    }
   }
 
   function toggleIgnore() {
     if (isIgnored.value) {
-      userList.unignoreUser(props.username);
+      userList.unignoreUser(user.value.username);
     } else {
-      userList.ignoreUser(props.username);
+      userList.ignoreUser(user.value.username);
     }
   }
 </script>

@@ -37,34 +37,36 @@
 </template>
 
 <script setup lang="ts">
+  import { BDropdown, BDropdownItem } from 'bootstrap-vue-next';
+  import { computed } from 'vue';
   import MessageContent from '#components/message/MessageContent.vue';
   import { AVAILABLE_CHANNELS } from '#constants';
   import type { Message } from '#models';
   import { useIrcStore, useOperatorStore, useReportStore, useUserListStore } from '#stores';
-  import { BDropdown, BDropdownItem } from 'bootstrap-vue-next';
 
   const report = useReportStore();
   const userList = useUserListStore();
   const operator = useOperatorStore();
   const irc = useIrcStore();
-  const props = defineProps<{ message: Message; isIgnored?: boolean }>();
+  const props = defineProps<{ message: Message }>();
+  const isIgnored = computed(() => userList.isNickIgnored(props.message.nick));
 
   function onReport() {
-    const user = userList.getUserByUsername(props.message.username);
-    report.startReport(user ?? { username: props.message.username, uid: 'n/a' }, props.message);
+    const user = userList.getUserByNick(props.message.nick);
+    report.startReport(user ?? { displayName: props.message.username, uid: 'n/a' }, props.message);
   }
   function toggleIgnore() {
-    if (userList.ignoredUsernames.has(props.message.username)) {
+    if (isIgnored.value) {
       userList.unignoreUser(props.message.username);
     } else {
       userList.ignoreUser(props.message.username);
     }
   }
   function onMute() {
-    operator.mute(props.message.username, AVAILABLE_CHANNELS);
+    operator.mute(props.message.nick, AVAILABLE_CHANNELS);
   }
   function onBan() {
-    operator.ban(props.message.username, AVAILABLE_CHANNELS);
+    operator.ban(props.message.nick, AVAILABLE_CHANNELS);
   }
 </script>
 

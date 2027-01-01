@@ -1,26 +1,20 @@
 <template>
   <div ref="channel-messages" class="channel-messages">
     <template v-for="(message, index) in channel.currentMessages" :key="message.id">
-      <ChannelMessageItem
-        :message="message"
-        :userList="userList"
-        :groupStartPositions="groupStartPositions"
-        :index="index"
-      />
+      <ChannelMessageItem :message="message" :showName="groupStartPositions.has(index)" />
     </template>
   </div>
 </template>
 
 <script setup lang="ts">
-  import { useMessageGroups } from '#composables/useMessageGroups.ts';
-  import { useChannelStore, useIrcStore, useUserListStore } from '#stores';
   import { useElementSize, useScroll } from '@vueuse/core';
   import { nextTick, useTemplateRef, watch } from 'vue';
+  import { useMessageGroups } from '#composables/useMessageGroups.ts';
+  import { useChannelStore, useIrcStore } from '#stores';
   import ChannelMessageItem from './ChannelMessageItem.vue';
 
   const irc = useIrcStore();
   const channel = useChannelStore();
-  const userList = useUserListStore();
   const groupStartPositions = useMessageGroups(() => channel.currentMessages);
 
   // Auto-scrolling on messages
@@ -55,7 +49,8 @@
       return;
     }
 
-    if (channel.currentMessages.at(-1)?.username === irc.currentUser.username) {
+    const lastMessage = channel.currentMessages.at(-1);
+    if (lastMessage && irc.isCurrentNick(lastMessage.nick)) {
       // Always autoscroll when our user just posted a new message
       y.value = scrollRef.value.scrollHeight;
     }

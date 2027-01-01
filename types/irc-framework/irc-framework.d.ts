@@ -97,19 +97,16 @@ declare module 'irc-framework' {
 
     action(target: string, message: string): string[];
 
-    whowas(target: string, cb: (event: WhoWasEventArgs) => void): void;
+    whowas(target: string, cb?: (event: WhoWasEventArgs) => void): void;
 
-    whois(target: string, cb: (event: WhoIsEventArgs) => void): void;
+    whois(target: string, cb?: (event: WhoIsEventArgs) => void): void;
 
     /**
      * WHO requests are queued up to run serially.
      * This is mostly because networks will only reply serially and it makes
      * it easier to include the correct replies to callbacks
      */
-    who(
-      target: string,
-      cb: (event: { target: string; users: WhoListEvent['users'] }) => void,
-    ): void;
+    who(target: string, cb?: (event: WhoListEvent) => void): void;
 
     list(/* params: Array<string> */): void;
 
@@ -379,8 +376,8 @@ declare module 'irc-framework' {
     nicks: string[];
   }
   export interface WhoIsEventArgs {
-    away: string;
     nick: string;
+    ident: string;
     hostname: string;
     actual_ip: string;
     actual_hostname: string;
@@ -391,12 +388,13 @@ declare module 'irc-framework' {
     server_info: string;
     operator: string;
     modes: string;
-    idel: string;
+    idle: string;
     logon: string;
-    registered_nick: string;
+    registered_nick?: string;
     account: string;
     secure: string;
     special: string;
+    away?: string;
   }
   export interface WhoWasEventArgs {
     nick: string;
@@ -488,6 +486,7 @@ declare module 'irc-framework' {
   }
 
   export interface IrcChannelUser {
+    account?: string;
     nick: string;
     ident: string;
     hostname: string;
@@ -538,7 +537,25 @@ declare module 'irc-framework' {
   }
   export interface WhoListEvent {
     target: string;
-    users: User[];
+    users: Array<{
+      nick: string;
+      ident: string;
+      hostname: string;
+      server: string;
+      real_name: string;
+      /** `""` means no account */
+      account: string;
+      num_hops_away: number;
+      channel: string;
+      tags: Tags;
+      unparsed_flags: string[];
+      away: boolean;
+      bot: boolean;
+      registered: boolean;
+      operator: boolean;
+      secure: boolean;
+      channel_modes: string[];
+    }>;
     tags: Record<string, string>;
   }
   export interface BanlistEventArgs {

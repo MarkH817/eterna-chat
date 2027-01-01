@@ -1,3 +1,8 @@
+import { useLocalStorage, useWindowFocus } from '@vueuse/core';
+import type { MessageEventArgs, TagMessageEvent } from 'irc-framework';
+import log from 'loglevel';
+import { defineStore } from 'pinia';
+import { computed, reactive, readonly, watch } from 'vue';
 import {
   CODE_OF_CONDUCT_MESSAGE,
   DEFAULT_CHANNELS,
@@ -10,13 +15,8 @@ import {
   isCaseInsensitiveMatch,
   isDefaultChannel,
   isMaskMatch,
-  parseNick,
   sortedInsert,
 } from '#utils';
-import { useLocalStorage, useWindowFocus } from '@vueuse/core';
-import log from 'loglevel';
-import { defineStore } from 'pinia';
-import { computed, reactive, readonly, watch } from 'vue';
 import { useIrcStore } from './irc.store';
 import { useNotificationsStore } from './notifications.store';
 import { useSettingsStore } from './settings.store';
@@ -30,6 +30,13 @@ export const useChannelStore = defineStore('channel', () => {
 
   const isFocusedWindow = useWindowFocus();
   const channelMap = reactive(new Map<string, Channel>());
+  function addChannelInternal(channel: Channel) {
+    channelMap.set(channel.name.toLocaleLowerCase(), channel);
+  }
+  function getChannelInternal(channelOrNick: string): Channel | null {
+    return channelMap.get(channelOrNick.toLocaleLowerCase()) ?? null;
+  }
+
   const channelNameList = computed(() => Array.from(channelMap.keys()));
   const channelList = computed(() => Array.from(channelMap.values()));
   const joinedChannels = useLocalStorage<Set<string>>(
@@ -40,7 +47,7 @@ export const useChannelStore = defineStore('channel', () => {
     'chat_currentChannelName',
     Array.from(DEFAULT_CHANNELS)[0],
   );
-  const silencedChannels = useLocalStorage<Set<string>>('chat_silencedChannels', new Set<string>());
+
   const currentChannel = computed(() => {
     const channel = channelMap.get(currentChannelName.value);
     return channel ? readonly(channel) : null;
@@ -51,31 +58,43 @@ export const useChannelStore = defineStore('channel', () => {
   );
   const hasMention = computed(() => Array.from(channelMap.values()).some((c) => c.hasMention));
 
+  const silencedChannels = useLocalStorage<Set<string>>('chat_silencedChannels', new Set<string>());
+
   /**
    * Gets channel from list.
    * Adds channel if not previously tracked.
    */
-  function createOrGetChannel(channelOrUsername: string): Channel {
-    const displayName = channelOrUsername;
-    const channelName = displayName.toLocaleLowerCase();
-    if (!channelMap.has(channelName)) {
-      // Add new channel if not found
-      channelMap.set(channelName, {
-        name: channelName,
-        displayName,
-        banStatus: 'normal',
-        messages: [],
-        usersTyping: new Set(),
-        notificationsEnabled: !silencedChannels.value.has(channelName),
-        hasMention: false,
-        hasNotification: false,
-      });
+  function createOrGetChannel(channelOrNick: string): Channel {
+    const channel = getChannelInternal(channelOrNick);
+    if (channel) {
+      return channel;
     }
-    return channelMap.get(channelName)!;
+
+    let displayName = channelOrNick;
+    if (!channelOrNick.startsWith('#')) {
+      // Get user's display-name
+      const user = userList.getUserByNick(channelOrNick);
+      if (user) {
+        displayName = user.displayName;
+      }
+    }
+
+    // Add new channel if not found
+    addChannelInternal({
+      name: channelOrNick.toLocaleLowerCase(),
+      displayName,
+      banStatus: 'normal',
+      messages: [],
+      usersTyping: new Set(),
+      notificationsEnabled: !silencedChannels.value.has(channelOrNick.toLocaleLowerCase()),
+      hasMention: false,
+      hasNotification: false,
+    });
+    return getChannelInternal(channelOrNick)!;
   }
 
-  function toggleChannelNotifications(channelOrUsername: string, force?: boolean) {
-    const channel = channelMap.get(channelOrUsername.toLocaleLowerCase());
+  function toggleChannelNotifications(channelOrNick: string, force?: boolean) {
+    const channel = getChannelInternal(channelOrNick);
     if (!channel) {
       return;
     }
@@ -90,26 +109,26 @@ export const useChannelStore = defineStore('channel', () => {
     }
   }
 
-  function goToChannel(channelOrUsername: string) {
-    const channelName = channelOrUsername.toLocaleLowerCase();
-    if (channelMap.has(channelName)) {
-      currentChannelName.value = channelName;
-      markAsRead(channelName);
+  function goToChannel(channelOrNick: string) {
+    const channel = getChannelInternal(channelOrNick);
+    if (channel) {
+      currentChannelName.value = channel.name;
+      markAsRead(channel.name);
     } else {
-      addSystemMessage(`Unknown channel: ${channelOrUsername}`);
+      addSystemMessage(`Unknown channel: ${channelOrNick}`);
     }
   }
 
-  function requestChatHistory(channelOrUsername: string) {
-    if (!irc.client || !channelOrUsername.startsWith('#')) {
+  function requestChatHistory(channelOrNick: string) {
+    if (!irc.client || !channelOrNick.startsWith('#')) {
       // Skip requests for user channels
       return;
     }
-    irc.client.raw(`CHATHISTORY LATEST ${channelOrUsername} * ${settings.maxMessagesPerChannel}`);
+    irc.client.raw(`CHATHISTORY LATEST ${channelOrNick} * ${settings.maxMessagesPerChannel}`);
   }
 
   function joinChannel(
-    channelOrUsername: string,
+    channelOrNick: string,
     opts: Partial<{ force: boolean; skipNavigation: boolean }> = {},
   ) {
     if (!irc.client) {
@@ -117,22 +136,22 @@ export const useChannelStore = defineStore('channel', () => {
     }
 
     const options = { force: false, skipNavigation: false, ...opts };
-    const channelName = channelOrUsername.toLocaleLowerCase();
+    let channel = getChannelInternal(channelOrNick);
+    if (options.force || !channel) {
+      channel = createOrGetChannel(channelOrNick);
 
-    if (options.force || !channelMap.has(channelName)) {
-      createOrGetChannel(channelName);
-
-      if (channelName.startsWith('#')) {
+      if (channelOrNick.startsWith('#')) {
         // JOIN IRC channel and request users / chat history
-        const newChannel = irc.client.channel(channelName);
+        const newChannel = irc.client.channel(channelOrNick);
         newChannel.updateUsers();
-        requestChatHistory(channelName);
+        irc.client.who(channelOrNick);
+        requestChatHistory(channel.name);
       }
     }
 
-    joinedChannels.value.add(channelName);
+    joinedChannels.value.add(channel.name);
     if (!options.skipNavigation) {
-      goToChannel(channelName);
+      goToChannel(channel.name);
     }
   }
 
@@ -156,12 +175,8 @@ export const useChannelStore = defineStore('channel', () => {
     }
   }
 
-  function leaveChannel(channelOrUsername: string) {
-    if (!irc.client) {
-      return;
-    }
-
-    const channelName = channelOrUsername.toLocaleLowerCase();
+  function leaveChannel(channelOrNick: string) {
+    const channelName = channelOrNick.toLocaleLowerCase();
     const isCurrentChannel = currentChannelName.value === channelName;
 
     // Avoid leaving default channels
@@ -185,17 +200,18 @@ export const useChannelStore = defineStore('channel', () => {
     joinedChannels.value.delete(channelName);
     channelMap.delete(channelName);
     if (channelName.startsWith('#')) {
-      irc.client.part(channelName);
+      irc.client?.part(channelName);
     }
   }
 
-  async function sendMessageNotification(channelOrUsername: string, message: Message) {
-    const channel = createOrGetChannel(channelOrUsername);
+  async function sendMessageNotification(channelOrNick: string, message: Message) {
+    const channel = createOrGetChannel(channelOrNick);
     channel.hasNotification = true;
+    const user = userList.getUserByNick(message.nick);
     notifications.sendNotification(
       {
         title: `New message in ${channel.name}`,
-        body: `${message.username}: ${message.message}`,
+        body: `${user?.displayName ?? message.nick}: ${message.message}`,
         tag: channel.name,
       },
       () => {
@@ -205,9 +221,8 @@ export const useChannelStore = defineStore('channel', () => {
     );
   }
 
-  function markAsRead(channelOrUsername: string) {
-    const channelName = channelOrUsername.toLocaleLowerCase();
-    const channel = channelMap.get(channelName);
+  function markAsRead(channelOrNick: string) {
+    const channel = getChannelInternal(channelOrNick);
     if (channel) {
       channel.hasMention = false;
       channel.hasNotification = false;
@@ -215,24 +230,25 @@ export const useChannelStore = defineStore('channel', () => {
     }
   }
 
-  function getTargetChannel(nick: string, target: string): Channel {
+  function getTargetChannel(event: TagMessageEvent | MessageEventArgs): Channel {
+    const { nick, target } = event;
     if (target.startsWith('#')) {
       return createOrGetChannel(target);
     }
 
-    let username: string;
-    if (isCaseInsensitiveMatch(nick, irc.currentNick)) {
+    let otherNick: string;
+    if (irc.isCurrentNick(nick)) {
       // This is an echo message from myself to another
-      username = userList.getUserByNick(target)?.username ?? irc.currentUser.username;
+      otherNick = target;
     } else {
       // Is a message from another user to myself
-      username = userList.getUserByNick(nick)?.username ?? parseNick(nick).toLocaleLowerCase();
+      otherNick = nick;
     }
-    return createOrGetChannel(username);
+    return createOrGetChannel(otherNick);
   }
 
-  function addMessageInternal(channelOrUsername: string, message: Message) {
-    const channel = createOrGetChannel(channelOrUsername);
+  function addMessageInternal(channelOrNick: string, message: Message) {
+    const channel = createOrGetChannel(channelOrNick);
     if (channel.messages.some((m) => m.id === message.id)) {
       // Do not add duplicate messages
       return;
@@ -246,9 +262,9 @@ export const useChannelStore = defineStore('channel', () => {
 
   /**
    * Display system message in channel messages
-   * @param channelOrUsername Defaults to current channel if not specified
+   * @param channelOrNick Defaults to current channel if not specified
    */
-  function addSystemMessage(text: string, channelOrUsername: string = currentChannelName.value) {
+  function addSystemMessage(text: string, channelOrNick: string = currentChannelName.value) {
     const systemMessage: Message = {
       id: `system-${crypto.randomUUID()}`,
       time: Date.now(),
@@ -257,25 +273,25 @@ export const useChannelStore = defineStore('channel', () => {
 
       // The rest of these fields are irrelevant for rendering system messages
       // Only defining them for satisfying Message model type
-      target: channelOrUsername,
+      target: channelOrNick,
       nick: 'System',
       username: 'System',
       tags: {},
     };
-    addMessageInternal(channelOrUsername, systemMessage);
+    addMessageInternal(channelOrNick, systemMessage);
   }
 
   function addPendingMessage(
-    channelOrUsername: string,
+    channelOrNick: string,
     text: string,
     messageType: Exclude<MessageType, 'system'> = 'privmsg',
   ) {
     const pendingId = `${crypto.randomUUID()}`;
-    addMessageInternal(channelOrUsername, {
+    addMessageInternal(channelOrNick, {
       id: `pending-${pendingId}`,
       time: Date.now(),
       message: text,
-      nick: irc.currentNick,
+      nick: irc.currentUser.nick,
       username: irc.currentUser.username,
       type: messageType,
 
@@ -285,9 +301,9 @@ export const useChannelStore = defineStore('channel', () => {
       pendingId,
 
       // Irrelevant for rendering pending messages
-      target: channelOrUsername,
+      target: channelOrNick,
     });
-    markAsRead(channelOrUsername);
+    markAsRead(channelOrNick);
     return pendingId;
   }
 
@@ -307,18 +323,16 @@ export const useChannelStore = defineStore('channel', () => {
             return;
           }
 
-          const user = userList.getUserByNick(event.nick);
-          const username = user?.username ?? parseNick(event.nick).toLocaleLowerCase();
-          const channel = getTargetChannel(event.nick, event.target);
+          const channel = getTargetChannel(event);
           switch (typing) {
             case 'active':
-              channel.usersTyping.add(username);
+              channel.usersTyping.add(event.nick);
               break;
 
             case 'paused':
             case 'done':
             default:
-              channel.usersTyping.delete(username);
+              channel.usersTyping.delete(event.nick);
               break;
           }
         })
@@ -337,10 +351,10 @@ export const useChannelStore = defineStore('channel', () => {
           }
 
           const user = userList.getUserByNick(event.nick);
-          const username = user?.username ?? parseNick(event.nick).toLocaleLowerCase();
-          const channel = getTargetChannel(event.nick, event.target);
+          const username = user?.username ?? event.nick.toLocaleLowerCase();
+          const channel = getTargetChannel(event);
           // Remove typing status if user sent something
-          channel.usersTyping.delete(username);
+          channel.usersTyping.delete(event.nick);
 
           const highlightedMessage = highlightWords(event.message, notifications.keywords);
           const newMessage: Message = {
@@ -355,7 +369,7 @@ export const useChannelStore = defineStore('channel', () => {
           };
 
           const isCurrentChannel = channel.name === currentChannelName.value;
-          const isMe = username === irc.currentUser.username;
+          const isMe = irc.isCurrentNick(newMessage.nick);
 
           if (isMe) {
             // Check if incoming message from self is the one sent recently
@@ -421,7 +435,7 @@ export const useChannelStore = defineStore('channel', () => {
           }
         })
         .on('kick', (event) => {
-          if (event.kicked !== irc.currentNick || typeof event.tags.batch === 'string') {
+          if (!irc.isCurrentNick(event.kicked) || typeof event.tags.batch === 'string') {
             return;
           }
 
@@ -440,7 +454,7 @@ export const useChannelStore = defineStore('channel', () => {
 
           for (const mode of event.modes) {
             // Listen for mode events only for the current user nick
-            if (!mode.param || !isMaskMatch(irc.currentNick, mode.param)) {
+            if (!mode.param || !isMaskMatch(irc.currentUser.nick, mode.param)) {
               continue;
             }
 
@@ -499,8 +513,8 @@ export const useChannelStore = defineStore('channel', () => {
     hasNotification: readonly(hasNotification),
     hasMention,
     markAsRead,
-    getChannel(channelOrUsername: string) {
-      const channel = channelMap.get(channelOrUsername.toLocaleLowerCase());
+    getChannel(channelOrNick: string) {
+      const channel = getChannelInternal(channelOrNick);
       return channel ? readonly(channel) : null;
     },
     toggleChannelNotifications,

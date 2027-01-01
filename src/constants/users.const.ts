@@ -1,10 +1,13 @@
 import type { User } from '#models';
 
+export const DISPLAY_NAME_KEY = 'display-name';
+
 export const ANONYMOUS_USER: User = {
+  nick: '',
   username: 'anonymous',
   displayName: 'Anonymous',
   uid: '0',
-  nicks: new Set([]),
+  account: null,
   status: 'offline',
   awayReason: '',
   color: '#ffffff',
@@ -19,10 +22,11 @@ export const ANONYMOUS_USER: User = {
 };
 
 export const LOADING_USER: User = {
+  nick: '',
   username: '(loading)',
   displayName: '(loading)',
   uid: '0',
-  nicks: new Set([]),
+  account: null,
   status: 'offline',
   awayReason: '',
   color: '#359c67',

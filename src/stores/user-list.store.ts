@@ -1,77 +1,83 @@
-import { DEFAULT_COLORS } from '#constants';
-import type { User } from '#models';
-import { getUserProfile } from '#services';
-import { parseNick, parseUid } from '#utils';
 import { useLocalStorage } from '@vueuse/core';
 import log from 'loglevel';
 import { defineStore } from 'pinia';
 import { computed, reactive, readonly, watch } from 'vue';
+import { AUTO_AWAY_OFFLINE_MESSAGE, DISPLAY_NAME_KEY, NUMERICS } from '#constants';
+import type { User } from '#models';
+import { getUserProfile } from '#services';
+import { getColorByUid, isAnonNick, parseUid } from '#utils';
 import { useIrcStore } from './irc.store';
 
 export const useUserListStore = defineStore('userList', () => {
   const irc = useIrcStore();
-  /** {Username, User} */
-  const knownUsers = reactive(new Map<string, User>());
-  /** {Nick, Username} */
-  const nickToUsername = computed(() => {
-    const nickMap = new Map<string, string>();
-    for (const user of knownUsers.values()) {
-      for (const nick of user.nicks) {
-        nickMap.set(nick.toLocaleLowerCase(), user.username);
-      }
-    }
-    return nickMap;
-  });
-  const users = computed(() => Array.from(knownUsers.values()));
-  const ignoredUsernames = useLocalStorage('chat_ignoredUsernames', new Set<string>());
 
-  function addUserNick(nick: string, ident: string) {
-    const displayName = parseNick(nick);
-    const username = displayName.toLocaleLowerCase();
-    if (knownUsers.has(username)) {
-      // This user existed before and has a new nick
-      const user = knownUsers.get(username)!;
-      user.status = 'online';
-      user.nicks.add(nick.toLocaleLowerCase());
+  /** {nick, User} */
+  const userMap = reactive(new Map<string, User>());
+  function addUserInternal(user: User) {
+    userMap.set(user.nick.toLocaleLowerCase(), user);
+  }
+  function getUserByNickInternal(nick: string): User | null {
+    return userMap.get(nick.toLocaleLowerCase()) ?? null;
+  }
+  function getUserByUsernameInternal(username: string): User | null {
+    return (
+      Array.from(userMap.values()).find((u) => u.username === username.toLocaleLowerCase()) ?? null
+    );
+  }
+  const users = computed(() => Array.from(userMap.values()));
+  const whoInFlight = reactive(new Set<string>());
+  function addWhoBusy(nick: string) {
+    whoInFlight.add(nick.toLocaleLowerCase());
+  }
+  function removeWhoBusy(nick: string) {
+    // Throttle `whois`/`whowas` calls by removing the flag *after* a delay
+    setTimeout(() => {
+      whoInFlight.delete(nick.toLocaleLowerCase());
+    }, 1_000);
+  }
+  function isWhoBusy(nick: string) {
+    return whoInFlight.has(nick.toLocaleLowerCase());
+  }
+
+  function addUser(nick: string, ident: string, account: string | null) {
+    const user = getUserByNickInternal(nick);
+    if (user) {
+      if (account) {
+        user.account = account;
+        user.uid = account;
+        user.color = getColorByUid(account);
+      }
       return;
     }
 
     // Create new user to track
-    const uid = parseUid(ident);
-    const uidAsNumber = Number.parseInt(uid, 10);
-    // Assigning default username color
-    const color =
-      Number.isNaN(uidAsNumber) || uidAsNumber === 0
-        ? '#ffffff'
-        : DEFAULT_COLORS[uidAsNumber % DEFAULT_COLORS.length];
-    knownUsers.set(username, {
-      username,
-      displayName,
+    const uid = account ?? parseUid(nick, ident);
+    addUserInternal({
+      nick,
+      account,
+      displayName: nick,
+      username: nick.toLocaleLowerCase(),
       uid,
-      nicks: new Set([nick.toLocaleLowerCase()]),
-      status: 'online',
+      status: 'offline',
       awayReason: '',
-      color,
+      color: getColorByUid(uid),
       profile: null,
       isFetchingProfile: false,
     });
+
+    // Request user `display-name`
+    if (!isAnonNick(nick)) {
+      irc.client?.raw(`METADATA ${nick} GET ${DISPLAY_NAME_KEY}`);
+    }
   }
 
-  function getUserByNickInternal(nick: string): User | null {
-    const username = nickToUsername.value.get(nick.toLocaleLowerCase());
-    return username ? knownUsers.get(username)! : null;
-  }
-
-  function removeUserNick(nick: string) {
+  function setUserOffline(nick: string) {
     const user = getUserByNickInternal(nick);
     if (!user) {
-      log.warn(`Tried to remove user "${nick}" but they weren't in the user list.`);
+      log.warn(`Tried to set user "${nick}" as offline, but they weren't in the user list.`);
       return;
     }
-    user.nicks.delete(nick.toLocaleLowerCase());
-    if (user.nicks.size === 0) {
-      user.status = 'offline';
-    }
+    user.status = 'offline';
   }
 
   function setUserAway(nick: string, awayReason: string) {
@@ -80,11 +86,11 @@ export const useUserListStore = defineStore('userList', () => {
       log.warn(`Tried to mark user "${nick}" as away, but they weren't in the user list.`);
       return;
     }
-    user.status = 'away';
+    user.status = awayReason === AUTO_AWAY_OFFLINE_MESSAGE ? 'offline' : 'away';
     user.awayReason = awayReason;
   }
 
-  function setUserBack(nick: string) {
+  function setUserOnline(nick: string) {
     const user = getUserByNickInternal(nick);
     if (!user) {
       log.warn(
@@ -96,8 +102,8 @@ export const useUserListStore = defineStore('userList', () => {
     user.awayReason = '';
   }
 
-  async function loadProfile(username: string) {
-    const user = knownUsers.get(username.toLocaleLowerCase());
+  async function loadProfile(nick: string) {
+    const user = getUserByNickInternal(nick);
     if (!user || user.isFetchingProfile || user.profile !== null) {
       return;
     }
@@ -113,6 +119,20 @@ export const useUserListStore = defineStore('userList', () => {
     }
   }
 
+  function whoWasUser(nick: string) {
+    if (!isWhoBusy(nick)) {
+      irc.client?.whowas(nick);
+      addWhoBusy(nick);
+    }
+  }
+
+  function whoIsUser(nick: string) {
+    if (!isWhoBusy(nick)) {
+      irc.client?.whois(nick);
+      addWhoBusy(nick);
+    }
+  }
+
   watch(
     () => irc.client,
     (client) => {
@@ -124,19 +144,34 @@ export const useUserListStore = defineStore('userList', () => {
       // (Not using KICK and PART since they are channel-specific)
       client
         .on('userlist', (event) => {
+          console.warn('userlist', event);
           for (const ircUser of event.users) {
-            addUserNick(ircUser.nick, ircUser.ident);
+            addUser(ircUser.nick, ircUser.ident, ircUser.account ?? null);
+            setUserOnline(ircUser.nick);
+          }
+        })
+        .on('wholist', (event) => {
+          console.warn('wholist', event);
+          for (const ircUser of event.users) {
+            addUser(ircUser.nick, ircUser.ident, ircUser.account !== '' ? ircUser.account : null);
+            if (ircUser.away && !isAnonNick(ircUser.nick)) {
+              // Get if they're away or disconnected
+              whoIsUser(ircUser.nick);
+            } else {
+              setUserOnline(ircUser.nick);
+            }
           }
         })
         .on('join', (event) => {
-          addUserNick(event.nick, event.ident);
+          addUser(event.nick, event.ident, event.account || null);
+          setUserOnline(event.nick);
         })
         .on('quit', (event) => {
-          removeUserNick(event.nick);
+          setUserOffline(event.nick);
         })
         .on('nick', (event) => {
-          removeUserNick(event.nick);
-          addUserNick(event.new_nick, event.ident);
+          setUserOffline(event.nick);
+          addUser(event.new_nick, event.ident, event.tags.account || null);
         })
         .on('away', (event) => {
           if (event.self) {
@@ -148,16 +183,44 @@ export const useUserListStore = defineStore('userList', () => {
           if (event.self) {
             return;
           }
-          setUserBack(event.nick);
+          setUserOnline(event.nick);
         })
         .on('irc error', (event) => {
           if (event.error === 'no_such_nick') {
-            removeUserNick(event.nick! as unknown as string);
+            setUserOffline(event.nick);
+          }
+        })
+        .on('whois', (event) => {
+          removeWhoBusy(event.nick);
+          addUser(event.nick, event.ident, event.account || null);
+          if (event.away) {
+            setUserAway(event.nick, event.away);
+          } else {
+            setUserOnline(event.nick);
+          }
+        })
+        .on('whowas', (event) => {
+          removeWhoBusy(event.nick);
+          addUser(event.nick, event.ident, event.account || null);
+          setUserOffline(event.nick);
+        })
+        .on<'metadata'>('batch end metadata', (event) => {
+          for (const c of event.commands) {
+            if (c.command !== NUMERICS.RPL_KEYVALUE) {
+              continue;
+            }
+            const [_, targetNick, key, __, value] = c.params;
+            const user = getUserByNickInternal(targetNick);
+            if (user && key === DISPLAY_NAME_KEY) {
+              user.displayName = value;
+              user.username = value.toLocaleLowerCase();
+            }
           }
         });
     },
   );
 
+  const ignoredUsernames = useLocalStorage('chat_ignoredUsernames', new Set<string>());
   function ignoreUser(username: string) {
     ignoredUsernames.value.add(username.toLocaleLowerCase());
   }
@@ -170,39 +233,36 @@ export const useUserListStore = defineStore('userList', () => {
     ignoredUsernames.value = new Set<string>();
   }
 
-  const inFlightWhowas = reactive(new Set<string>());
+  function isUsernameIgnored(username: string): boolean {
+    return ignoredUsernames.value.has(username.toLocaleLowerCase());
+  }
 
-  function getUserByUsername(username: string, nick?: string) {
-    const user = knownUsers.get(username.toLocaleLowerCase());
+  function isNickIgnored(nick: string): boolean {
+    const user = getUserByNickInternal(nick);
     if (user) {
-      return readonly(user);
-    } else {
-      if (nick && !inFlightWhowas.has(nick)) {
-        inFlightWhowas.add(nick);
-        irc.client?.whowas(nick, (event) => {
-          // In case there was a race condition where it was added by join/nick "properly" after we triggered this query
-          if (!getUserByNickInternal(event.nick)) {
-            addUserNick(event.nick, event.ident);
-            removeUserNick(event.nick);
-          }
-          inFlightWhowas.delete(event.nick);
-        });
-      }
-      return null;
+      return ignoredUsernames.value.has(user.username);
     }
+    return false;
   }
 
   return {
-    getUserByUsername,
+    getUserByUsername(username: string) {
+      const user = getUserByUsernameInternal(username);
+      return user ? readonly(user) : null;
+    },
     getUserByNick(nick: string) {
       const user = getUserByNickInternal(nick);
       return user ? readonly(user) : null;
     },
+    whoWasUser,
+    whoIsUser,
     users,
     loadProfile,
-    ignoredUsernames: readonly(ignoredUsernames),
     ignoreUser,
     unignoreUser,
     unignoreAll,
+    ignoredUsernames: readonly(ignoredUsernames),
+    isUsernameIgnored,
+    isNickIgnored,
   };
 });

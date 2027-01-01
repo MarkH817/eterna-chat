@@ -7,7 +7,13 @@
           description="You can get a token from https://eternagame.org/get/chat_token"
           class="mb-3"
         >
-          <BFormInput name="token" type="text" v-model.trim="form.token" required />
+          <BFormInput
+            name="token"
+            type="text"
+            v-model.trim="form.token"
+            required
+            autocomplete="off"
+          />
         </BFormGroup>
 
         <BButton class="w-100 mb-2" variant="primary" type="submit">Continue</BButton>

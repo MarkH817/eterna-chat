@@ -1,10 +1,10 @@
 <template>
   <div
     class="message-group-meta"
-    v-if="groupStartPositions.has(index) && message.type !== 'system' && message.type !== 'notice'"
+    v-if="showName && message.type !== 'system' && message.type !== 'notice'"
     ref="root"
   >
-    <UsernameDisplay :username="message.username" :nick="message.nick" />
+    <UsernameDisplay :nick="message.nick" />
 
     <BPopover :delay="{ show: 250, hide: 100 }" v-if="visible">
       <template #target>
@@ -15,25 +15,21 @@
     </BPopover>
     <time class="message-timestamp flex-shrink-0" v-else>{{ formatTime(message.time) }}</time>
   </div>
-  <ChannelMessage
-    :message="message"
-    :is-ignored="userList.ignoredUsernames.has(message.username)"
-  />
+  <ChannelMessage :message="message" />
 </template>
 
 <script setup lang="ts">
-  import { formatTime, formateDateTime } from '#utils';
   import { useElementVisibility } from '@vueuse/core';
-  import { useTemplateRef } from 'vue';
   import { BPopover } from 'bootstrap-vue-next';
+  import { useTemplateRef } from 'vue';
   import UsernameDisplay from '#components/user/UsernameDisplay.vue';
+  import type { Message } from '#models';
+  import { formatTime, formateDateTime } from '#utils';
   import ChannelMessage from './ChannelMessage.vue';
 
   const props = defineProps<{
-    message: any;
-    userList: any;
-    groupStartPositions: any;
-    index: number;
+    message: Message;
+    showName: boolean;
   }>();
 
   const root = useTemplateRef('root');

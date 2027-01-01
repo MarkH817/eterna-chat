@@ -14,7 +14,12 @@ export const ban: CommandHandler = {
     }
 
     const [username] = args;
-    stores.operator.ban(username, AVAILABLE_CHANNELS);
+    const user = stores.userList.getUserByUsername(username);
+    if (!user) {
+      stores.channel.addSystemMessage(`Cannot find user with username "${username}"`);
+      return;
+    }
+    stores.operator.ban(user.nick, AVAILABLE_CHANNELS);
   },
 };
 
@@ -31,7 +36,12 @@ export const unban: CommandHandler = {
     }
 
     const [username] = args;
-    stores.operator.unban(username, AVAILABLE_CHANNELS);
+    const user = stores.userList.getUserByUsername(username);
+    if (!user) {
+      stores.channel.addSystemMessage(`Cannot find user with username "${username}"`);
+      return;
+    }
+    stores.operator.unban(user.nick, AVAILABLE_CHANNELS);
   },
 };
 
@@ -49,7 +59,12 @@ export const mute: CommandHandler = {
     }
 
     const [username] = args;
-    stores.operator.mute(username, AVAILABLE_CHANNELS);
+    const user = stores.userList.getUserByUsername(username);
+    if (!user) {
+      stores.channel.addSystemMessage(`Cannot find user with username "${username}"`);
+      return;
+    }
+    stores.operator.mute(user.nick, AVAILABLE_CHANNELS);
   },
 };
 
@@ -67,7 +82,12 @@ export const unmute: CommandHandler = {
     }
 
     const [username] = args;
-    stores.operator.unmute(username, AVAILABLE_CHANNELS);
+    const user = stores.userList.getUserByUsername(username);
+    if (!user) {
+      stores.channel.addSystemMessage(`Cannot find user with username "${username}"`);
+      return;
+    }
+    stores.operator.unmute(user.nick, AVAILABLE_CHANNELS);
   },
 };
 
@@ -172,9 +192,9 @@ export const user: CommandHandler = {
 };
 
 export const nicks: CommandHandler = {
-  name: 'nicks',
-  description: 'Get nicks by username.',
-  usage: '/nicks <username>',
+  name: 'nick',
+  description: 'Get nick by username.',
+  usage: '/nick <username>',
   requiresOperator: true,
   execute({ args, stores }) {
     if (args.length === 0) {
@@ -186,10 +206,8 @@ export const nicks: CommandHandler = {
     const user = stores.userList.getUserByUsername(username);
     if (!user) {
       stores.channel.addSystemMessage(`"${username}" not found.`);
-    } else if (user.status === 'offline') {
-      stores.channel.addSystemMessage(`"${username}" is currently offline.`);
     } else {
-      stores.channel.addSystemMessage(`"${username}" nicks: ${Array.from(user.nicks).join(', ')}`);
+      stores.channel.addSystemMessage(`"${username}" nick: ${user.nick}`);
     }
   },
 };
@@ -207,7 +225,12 @@ export const kick: CommandHandler = {
     }
 
     const [username, ...reasonParts] = args;
-    stores.operator.kick(username, AVAILABLE_CHANNELS, reasonParts.join(' '));
+    const user = stores.userList.getUserByUsername(username);
+    if (!user) {
+      stores.channel.addSystemMessage(`Cannot find user with username "${username}"`);
+      return;
+    }
+    stores.operator.kick(user.nick, AVAILABLE_CHANNELS, reasonParts.join(' '));
   },
 };
 

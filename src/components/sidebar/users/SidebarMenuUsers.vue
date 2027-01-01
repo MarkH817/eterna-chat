@@ -4,16 +4,16 @@
   </header>
 
   <ul class="list-unstyled">
-    <li v-for="user in connectedUsers" :key="user.username">
-      <UsernameDisplay :username="user.username" />
+    <li v-for="user in connectedUsers" :key="user.nick">
+      <UsernameDisplay :nick="user.nick" />
     </li>
   </ul>
 </template>
 <script setup lang="ts">
+  import { computed } from 'vue';
   import UsernameDisplay from '#components/user/UsernameDisplay.vue';
   import { ANONYMOUS_USER } from '#constants';
   import { useUserListStore } from '#stores';
-  import { computed } from 'vue';
 
   const userList = useUserListStore();
   const connectedUsers = computed(() =>

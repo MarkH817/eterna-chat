@@ -1,6 +1,3 @@
-import { ANONYMOUS_USER } from '#constants';
-import type { ConnectionStatus, ReconnectionStatus, User } from '#models';
-import { createNick, randomString } from '#utils';
 import { useCountdown } from '@vueuse/core';
 import { Client } from 'irc-framework';
 import Connection from 'irc-framework/src/transports/websocket';
@@ -8,6 +5,9 @@ import { decodeJwt } from 'jose';
 import log from 'loglevel';
 import { defineStore } from 'pinia';
 import { computed, markRaw, reactive, readonly, ref, shallowRef } from 'vue';
+import { ANONYMOUS_USER } from '#constants';
+import type { ConnectionStatus, ReconnectionStatus, User } from '#models';
+import { createNick, isCaseInsensitiveMatch, randomString } from '#utils';
 
 export interface InitClientConfig {
   username: string;
@@ -25,17 +25,17 @@ export const useIrcStore = defineStore('irc', () => {
   const client = shallowRef<Client | null>(null);
 
   const currentUser = reactive<User>({
+    nick: '',
     username: '',
     displayName: '',
+    account: null,
     uid: '',
     status: 'online',
     awayReason: '',
-    nicks: new Set<string>(),
     color: '#ffffff',
     profile: null,
     isFetchingProfile: false,
   });
-  const currentNick = ref('');
   const isRegistered = ref(false);
   const connectionStatus = ref<ConnectionStatus>('disconnected');
   const reconnectionCountdown = useCountdown(0);
@@ -46,18 +46,21 @@ export const useIrcStore = defineStore('irc', () => {
     maxRetryCount: 0,
   });
 
+  function isCurrentNick(nick: string): boolean {
+    return isCaseInsensitiveMatch(nick, currentUser.nick);
+  }
+
   /**
    * Creates new IRC client with a unique nick
    */
-  function initClient(username: string, uid: number, token?: string) {
+  function initClient(username: string, uid: string, token?: string) {
     if (client.value) {
       client.value.quit();
       client.value = null;
     }
 
-    const nick = createNick(username);
-    currentNick.value = nick;
-    currentUser.nicks.add(nick);
+    const nick = createNick(username, uid);
+    currentUser.nick = nick;
     currentUser.username = username.toLocaleLowerCase();
     currentUser.displayName = username;
     currentUser.uid = uid.toString();
@@ -83,9 +86,9 @@ export const useIrcStore = defineStore('irc', () => {
         : undefined,
     })
       .on('nick in use', (event) => {
+        log.warn(`Nick "${event.nick}" already in use`);
         // Remove used nick
-        currentUser.nicks.delete(event.nick);
-        currentNick.value = '';
+        currentUser.nick = '';
 
         // Retry connection with new nickname
         quit();
@@ -94,10 +97,19 @@ export const useIrcStore = defineStore('irc', () => {
       .on('connecting', () => {
         connectionStatus.value = 'connecting';
       })
+      .on('sasl failed', (event) => {
+        log.error('SASL Failed', event);
+      })
+      .on('loggedin', (event) => {
+        currentUser.account ??= event.account;
+      })
       .on('registered', (event) => {
-        currentNick.value = event.nick;
-        currentUser.nicks.add(event.nick);
+        currentUser.nick = event.nick;
         isRegistered.value = true;
+
+        // Send `display-name` METADATA upon signing in
+        // Remove when https://github.com/ergochat/ergo/issues/2527 is implemented
+        ircClient.raw(`METADATA * SET display-name :${username}`);
       })
       .on('connected', () => {
         isOperator.value = false;
@@ -118,7 +130,7 @@ export const useIrcStore = defineStore('irc', () => {
         reconnectionStatus.isReconnecting = false;
       })
       .on('mode', (event) => {
-        if (event.target !== currentNick.value) {
+        if (!isCurrentNick(event.target)) {
           return;
         }
         // Checking if user is a server operator
@@ -133,14 +145,17 @@ export const useIrcStore = defineStore('irc', () => {
           }
         }
       })
-      .on('nick', (event) => {
-        if (event.nick !== currentNick.value) {
+      .on('wholist', (event) => {
+        const self = event.users.find((user) => isCurrentNick(user.nick));
+        if (!self) {
           return;
         }
-
-        currentNick.value = event.new_nick;
-        currentUser.nicks.add(event.new_nick);
-        currentUser.nicks.delete(event.nick);
+        isOperator.value = self.operator;
+      })
+      .on('nick', (event) => {
+        if (isCurrentNick(event.nick)) {
+          currentUser.nick = event.new_nick;
+        }
       });
 
     if (import.meta.env.DEV) {
@@ -161,7 +176,12 @@ export const useIrcStore = defineStore('irc', () => {
       });
     }
 
-    ircClient.requestCap(['labeled-response', 'draft/chathistory', 'draft/event-playback']);
+    ircClient.requestCap([
+      'labeled-response',
+      'draft/chathistory',
+      'draft/event-playback',
+      'draft/metadata-3',
+    ]);
     ircClient.connect();
     client.value = markRaw(ircClient);
     isInitialized.value = true;
@@ -175,10 +195,10 @@ export const useIrcStore = defineStore('irc', () => {
     if (token) {
       const { username, uid } = decodeJwt(token);
       if (typeof username !== 'string') throw new Error('Invalid username in provided chat token');
-      if (typeof uid !== 'number') throw new Error('Invalid UID in provided chat token');
+      if (typeof uid !== 'string') throw new Error('Invalid UID in provided chat token');
       initClient(username, uid, token);
     } else {
-      initClient(`Anonymous-${randomString(10)}`, +ANONYMOUS_USER.uid);
+      initClient(`Anonymous-${randomString(10)}`, ANONYMOUS_USER.uid);
     }
   }
 
@@ -215,8 +235,8 @@ export const useIrcStore = defineStore('irc', () => {
     reconnectionStatus: readonly(reconnectionStatus),
     reconnectionCountdown: readonly(reconnectionCountdown.remaining),
     currentUser: readonly(currentUser),
-    currentNick: readonly(currentNick),
     isOperator: readonly(isOperator),
+    isCurrentNick,
     quit,
     signIn,
     reconnect,

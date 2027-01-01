@@ -144,14 +144,12 @@ export const useUserListStore = defineStore('userList', () => {
       // (Not using KICK and PART since they are channel-specific)
       client
         .on('userlist', (event) => {
-          console.warn('userlist', event);
           for (const ircUser of event.users) {
             addUser(ircUser.nick, ircUser.ident, ircUser.account ?? null);
             setUserOnline(ircUser.nick);
           }
         })
         .on('wholist', (event) => {
-          console.warn('wholist', event);
           for (const ircUser of event.users) {
             addUser(ircUser.nick, ircUser.ident, ircUser.account !== '' ? ircUser.account : null);
             if (ircUser.away && !isAnonNick(ircUser.nick)) {
